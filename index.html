@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<title>Consultor de Caixas</title>
+<script src="https://unpkg.com/@zxing/library@latest"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }
+body { background: #0f172a; color: #f8fafc; display: flex; flex-direction: column; align-items: center; padding: 16px; min-height: 100vh; }
+.container { background: #1e293b; border-radius: 16px; padding: 20px; max-width: 450px; width: 100%; box-shadow: 0 10px 25px rgba(0,0,0,0.5); border: 1px solid #334155; text-align: center; }
+h1 { font-size: 22px; margin-bottom: 4px; }
+.sub { font-size: 12px; color: #94a3b8; margin-bottom: 12px; }
+#video-wrap { position: relative; width: 100%; height: 260px; border-radius: 12px; overflow: hidden; border: 2px solid #475569; background: #000; margin-bottom: 12px; }
+#video { width: 100%; height: 100%; object-fit: cover; }
+#roi { position: absolute; border: 2px dashed #38bdf8; width: 70%; height: 50%; left: 15%; top: 25%; border-radius: 8px; pointer-events: none; }
+#scan-line { position: absolute; left: 15%; width: 70%; height: 3px; background: #38bdf8; box-shadow: 0 0 10px #38bdf8; animation: scan 2s infinite linear; display: none; }
+@keyframes scan { 0% { top: 25%; } 100% { top: 75%; } }
+.input-box { display: flex; gap: 8px; margin-bottom: 12px; }
+.input-box input { flex: 1; padding: 14px; font-size: 22px; background: #0f172a; border: 2px solid #334155; border-radius: 10px; color: #38bdf8; font-weight: bold; text-align: center; outline: none; letter-spacing: 4px; }
+.input-box input:focus { border-color: #38bdf8; }
+.btn-search { padding: 0 22px; font-size: 15px; font-weight: bold; background: #38bdf8; color: #0f172a; border: none; border-radius: 10px; cursor: pointer; }
+.btn-group { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+.btn { padding: 13px 8px; font-size: 12px; font-weight: 800; border: none; border-radius: 10px; cursor: pointer; color: #fff; display: flex; align-items: center; justify-content: center; gap: 6px; }
+.btn:active { transform: scale(0.97); }
+.btn-cam { background: #2563eb; }
+.btn-ocr { background: #ea580c; }
+.btn-voice { background: #16a34a; }
+.btn-stop { background: #334155; grid-column: span 2; }
+#resultado { background: #0f172a; border-radius: 10px; padding: 16px; min-height: 92px; font-size: 17px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; white-space: pre-line; font-weight: 600; border: 1px solid #334155; transition: .3s; }
+#resultado.sucesso { border-color: #22c55e; background: #052e16; }
+#resultado.erro { border-color: #ef4444; background: #450a0a; }
+#resultado .codigo { font-size: 12px; color: #94a3b8; }
+#resultado .destaque { font-size: 20px; color: #38bdf8; margin-top:4px; }
+.status { font-size: 11px; color: #64748b; margin-top: 10px; }
+.install-bar { display: none; background: #38bdf8; color: #0f172a; padding: 10px; border-radius: 8px; font-weight: bold; font-size: 13px; margin-bottom: 12px; width: 100%; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="container">
+<h1>📦 Consulta de Caixas</h1>
+<div class="sub">Toque em Instalar para usar offline</div>
+<button id="btnInstall" class="install-bar">⬇️ INSTALAR APP NO CELULAR</button>
+
+<div id="video-wrap">
+<video id="video" playsinline muted></video>
+<div id="roi"></div>
+<div id="scan-line"></div>
+</div>
+<canvas id="canvas" style="display:none;"></canvas>
+<canvas id="canvasProc" style="display:none;"></canvas>
+
+<div class="input-box">
+<input type="tel" id="codigoManual" maxlength="6" placeholder="000000" inputmode="numeric" autocomplete="off" oninput="validarDigitacao(this)">
+<button class="btn-search" onclick="consultarManual()">OK</button>
+</div>
+
+<div class="btn-group">
+<button class="btn btn-cam" onclick="iniciarCamera()">📷 CÂMERA</button>
+<button class="btn btn-ocr" onclick="lerEscrita()">🔤 LER ESCRITA</button>
+<button class="btn btn-voice" onclick="iniciarVoz()">🎙️ VOZ</button>
+<button class="btn btn-stop" onclick="desligarCamera()">⏹️ DESLIGAR</button>
+</div>
+
+<div id="resultado">Digite o código ou use as opções acima.</div>
+<div class="status" id="status">Inicializando...</div>
+</div>
+
+<script>
+const bancoDeDados = {"260111": {"tamanho": "Grande", "unidades": 200}, "110117": {"tamanho": "Grande", "unidades": 250}, "110118": {"tamanho": "Grande", "unidades": 250}, "110126": {"tamanho": "Grande", "unidades": 250}, "110131": {"tamanho": "Grande", "unidades": 250}, "110153": {"tamanho": "Média", "unidades": 50}, "110155": {"tamanho": "Média", "unidades": 50}, "110164": {"tamanho": "Média", "unidades": 50}, "110165": {"tamanho": "Média", "unidades": 50}, "110166": {"tamanho": "Média", "unidades": 50}, "110169": {"tamanho": "Média", "unidades": 50}, "110196": {"tamanho": "Média", "unidades": 50}, "150112": {"tamanho": "Média", "unidades": 50}, "150127": {"tamanho": "Média", "unidades": 100}, "150138": {"tamanho": "Média", "unidades": 50}, "150139": {"tamanho": "Média", "unidades": 50}, "150151": {"tamanho": "Média", "unidades": 50}, "160111": {"tamanho": "Grande", "unidades": 250}, "160112": {"tamanho": "Grande", "unidades": 250}, "160113": {"tamanho": "Grande", "unidades": 250}, "160114": {"tamanho": "Grande", "unidades": 250}, "160126": {"tamanho": "Grande", "unidades": 250}, "160127": {"tamanho": "Grande", "unidades": 250}, "160132": {"tamanho": "Grande", "unidades": 250}, "160133": {"tamanho": "Grande", "unidades": 250}, "160135": {"tamanho": "Grande", "unidades": 250}, "160139": {"tamanho": "Grande", "unidades": 250}, "160140": {"tamanho": "Grande", "unidades": 250}, "160142": {"tamanho": "Grande", "unidades": 250}, "160143": {"tamanho": "Grande", "unidades": 250}, "160145": {"tamanho": "Grande", "unidades": 250}, "160148": {"tamanho": "Grande", "unidades": 250}, "160155": {"tamanho": "Média", "unidades": 50}, "160156": {"tamanho": "Média", "unidades": 50}, "160162": {"tamanho": "Média", "unidades": 50}, "160163": {"tamanho": "Média", "unidades": 50}, "160164": {"tamanho": "Média", "unidades": 50}, "160168": {"tamanho": "Média", "unidades": 50}, "160169": {"tamanho": "Média", "unidades": 50}, "160183": {"tamanho": "Grande", "unidades": 250}, "160196": {"tamanho": "Média", "unidades": 50}, "160198": {"tamanho": "Grande", "unidades": 250}, "210111": {"tamanho": "Grande", "unidades": 200}, "210112": {"tamanho": "Grande", "unidades": 200}, "210113": {"tamanho": "Grande", "unidades": 200}, "210117": {"tamanho": "Grande", "unidades": 200}, "210118": {"tamanho": "Grande", "unidades": 200}, "210126": {"tamanho": "Grande", "unidades": 200}, "210127": {"tamanho": "Grande", "unidades": 200}, "210131": {"tamanho": "Grande", "unidades": 200}, "210132": {"tamanho": "Grande", "unidades": 200}, "210133": {"tamanho": "Grande", "unidades": 200}, "210135": {"tamanho": "Grande", "unidades": 200}, "210139": {"tamanho": "Grande", "unidades": 200}, "210140": {"tamanho": "Grande", "unidades": 200}, "210142": {"tamanho": "Grande", "unidades": 200}, "210143": {"tamanho": "Grande", "unidades": 200}, "210145": {"tamanho": "Grande", "unidades": 200}, "210148": {"tamanho": "Grande", "unidades": 200}, "210153": {"tamanho": "Média", "unidades": 50}, "210155": {"tamanho": "Média", "unidades": 50}, "210156": {"tamanho": "Média", "unidades": 50}, "210162": {"tamanho": "Média", "unidades": 50}, "210163": {"tamanho": "Média", "unidades": 50}, "210164": {"tamanho": "Média", "unidades": 50}, "210165": {"tamanho": "Média", "unidades": 50}, "210166": {"tamanho": "Média", "unidades": 50}, "210168": {"tamanho": "Média", "unidades": 50}, "210169": {"tamanho": "Média", "unidades": 50}, "210183": {"tamanho": "Grande", "unidades": 200}, "210196": {"tamanho": "Média", "unidades": 50}, "210198": {"tamanho": "Grande", "unidades": 200}, "250111": {"tamanho": "Média", "unidades": 50}, "250112": {"tamanho": "Média", "unidades": 50}, "250113": {"tamanho": "Média", "unidades": 50}, "250114": {"tamanho": "Média", "unidades": 50}, "250126": {"tamanho": "Média", "unidades": 50}, "250127": {"tamanho": "Média", "unidades": 100}, "250132": {"tamanho": "Média", "unidades": 50}, "250133": {"tamanho": "Média", "unidades": 50}, "250135": {"tamanho": "Média", "unidades": 50}, "250138": {"tamanho": "Média", "unidades": 50}, "250139": {"tamanho": "Média", "unidades": 50}, "250140": {"tamanho": "Média", "unidades": 50}, "250142": {"tamanho": "Média", "unidades": 50}, "250143": {"tamanho": "Média", "unidades": 50}, "250145": {"tamanho": "Média", "unidades": 50}, "250148": {"tamanho": "Média", "unidades": 50}, "250151": {"tamanho": "Média", "unidades": 50}, "250183": {"tamanho": "Média", "unidades": 50}, "250198": {"tamanho": "Média", "unidades": 50}, "260112": {"tamanho": "Grande", "unidades": 200}, "260113": {"tamanho": "Grande", "unidades": 200}, "260114": {"tamanho": "Grande", "unidades": 200}, "260117": {"tamanho": "Grande", "unidades": 200}, "260118": {"tamanho": "Grande", "unidades": 200}, "260126": {"tamanho": "Grande", "unidades": 200}, "260127": {"tamanho": "Grande", "unidades": 200}, "260131": {"tamanho": "Grande", "unidades": 200}, "260132": {"tamanho": "Grande", "unidades": 200}, "260133": {"tamanho": "Grande", "unidades": 200}, "260135": {"tamanho": "Grande", "unidades": 200}, "260139": {"tamanho": "Grande", "unidades": 200}, "260140": {"tamanho": "Grande", "unidades": 200}, "260142": {"tamanho": "Grande", "unidades": 200}, "260143": {"tamanho": "Grande", "unidades": 200}, "260145": {"tamanho": "Grande", "unidades": 200}, "260148": {"tamanho": "Grande", "unidades": 200}, "260153": {"tamanho": "Média", "unidades": 50}, "260155": {"tamanho": "Média", "unidades": 50}, "260156": {"tamanho": "Média", "unidades": 50}, "260162": {"tamanho": "Média", "unidades": 50}, "260163": {"tamanho": "Média", "unidades": 50}, "260164": {"tamanho": "Média", "unidades": 50}, "260165": {"tamanho": "Média", "unidades": 50}, "260166": {"tamanho": "Média", "unidades": 50}, "260168": {"tamanho": "Média", "unidades": 50}, "260169": {"tamanho": "Média", "unidades": 50}, "260183": {"tamanho": "Grande", "unidades": 200}, "260196": {"tamanho": "Média", "unidades": 50}, "260198": {"tamanho": "Grande", "unidades": 200}, "310111": {"tamanho": "Grande", "unidades": 150}, "310112": {"tamanho": "Grande", "unidades": 150}, "310113": {"tamanho": "Grande", "unidades": 150}, "310117": {"tamanho": "Grande", "unidades": 150}, "310118": {"tamanho": "Grande", "unidades": 150}, "310126": {"tamanho": "Grande", "unidades": 150}, "310127": {"tamanho": "Grande", "unidades": 150}, "310131": {"tamanho": "Grande", "unidades": 150}, "310132": {"tamanho": "Grande", "unidades": 150}, "310133": {"tamanho": "Grande", "unidades": 150}, "310135": {"tamanho": "Grande", "unidades": 150}, "310139": {"tamanho": "Grande", "unidades": 150}, "310140": {"tamanho": "Grande", "unidades": 150}, "310142": {"tamanho": "Grande", "unidades": 150}, "310143": {"tamanho": "Grande", "unidades": 150}, "310145": {"tamanho": "Grande", "unidades": 150}, "310148": {"tamanho": "Grande", "unidades": 150}, "310153": {"tamanho": "Média", "unidades": 50}, "310155": {"tamanho": "Média", "unidades": 50}, "310156": {"tamanho": "Média", "unidades": 50}, "310162": {"tamanho": "Média", "unidades": 50}, "310163": {"tamanho": "Média", "unidades": 50}, "310164": {"tamanho": "Média", "unidades": 50}, "310165": {"tamanho": "Média", "unidades": 50}, "310166": {"tamanho": "Média", "unidades": 50}, "310168": {"tamanho": "Média", "unidades": 50}, "310169": {"tamanho": "Média", "unidades": 50}, "310183": {"tamanho": "Grande", "unidades": 150}, "310196": {"tamanho": "Média", "unidades": 50}, "310198": {"tamanho": "Grande", "unidades": 150}, "350111": {"tamanho": "Média", "unidades": 50}, "350112": {"tamanho": "Média", "unidades": 50}, "350113": {"tamanho": "Média", "unidades": 50}, "350114": {"tamanho": "Média", "unidades": 50}, "350126": {"tamanho": "Média", "unidades": 50}, "350127": {"tamanho": "Média", "unidades": 50}, "350132": {"tamanho": "Média", "unidades": 50}, "350133": {"tamanho": "Média", "unidades": 50}, "350135": {"tamanho": "Média", "unidades": 50}, "350138": {"tamanho": "Média", "unidades": 50}, "350139": {"tamanho": "Média", "unidades": 50}, "350140": {"tamanho": "Média", "unidades": 50}, "350142": {"tamanho": "Média", "unidades": 50}, "350143": {"tamanho": "Média", "unidades": 50}, "350145": {"tamanho": "Média", "unidades": 50}, "350148": {"tamanho": "Média", "unidades": 50}, "350151": {"tamanho": "Média", "unidades": 50}, "350183": {"tamanho": "Média", "unidades": 50}, "350198": {"tamanho": "Média", "unidades": 50}, "360111": {"tamanho": "Grande", "unidades": 150}, "360112": {"tamanho": "Grande", "unidades": 150}, "360113": {"tamanho": "Grande", "unidades": 150}, "360114": {"tamanho": "Grande", "unidades": 150}, "360117": {"tamanho": "Grande", "unidades": 150}, "360118": {"tamanho": "Grande", "unidades": 150}, "360126": {"tamanho": "Grande", "unidades": 150}, "360127": {"tamanho": "Grande", "unidades": 150}, "360131": {"tamanho": "Grande", "unidades": 150}, "360132": {"tamanho": "Grande", "unidades": 150}, "360133": {"tamanho": "Grande", "unidades": 150}, "360135": {"tamanho": "Grande", "unidades": 150}, "360139": {"tamanho": "Grande", "unidades": 150}, "360140": {"tamanho": "Grande", "unidades": 150}, "360142": {"tamanho": "Grande", "unidades": 150}, "360143": {"tamanho": "Grande", "unidades": 150}, "360145": {"tamanho": "Grande", "unidades": 150}, "360148": {"tamanho": "Grande", "unidades": 150}, "360153": {"tamanho": "Média", "unidades": 50}, "360155": {"tamanho": "Média", "unidades": 50}, "360156": {"tamanho": "Média", "unidades": 50}, "360162": {"tamanho": "Média", "unidades": 50}, "360163": {"tamanho": "Média", "unidades": 50}, "360164": {"tamanho": "Média", "unidades": 50}, "360165": {"tamanho": "Média", "unidades": 50}, "360166": {"tamanho": "Média", "unidades": 50}, "360168": {"tamanho": "Média", "unidades": 50}, "360169": {"tamanho": "Média", "unidades": 50}, "360183": {"tamanho": "Grande", "unidades": 150}, "360196": {"tamanho": "Média", "unidades": 50}, "360198": {"tamanho": "Grande", "unidades": 150}, "410111": {"tamanho": "Grande", "unidades": 100}, "410112": {"tamanho": "Grande", "unidades": 100}, "410113": {"tamanho": "Grande", "unidades": 100}, "410117": {"tamanho": "Grande", "unidades": 100}, "410118": {"tamanho": "Grande", "unidades": 100}, "410126": {"tamanho": "Grande", "unidades": 100}, "410127": {"tamanho": "Grande", "unidades": 100}, "410131": {"tamanho": "Grande", "unidades": 100}, "410132": {"tamanho": "Grande", "unidades": 100}, "410133": {"tamanho": "Grande", "unidades": 100}, "410135": {"tamanho": "Grande", "unidades": 100}, "410139": {"tamanho": "Grande", "unidades": 100}, "410140": {"tamanho": "Grande", "unidades": 100}, "410142": {"tamanho": "Grande", "unidades": 100}, "410143": {"tamanho": "Grande", "unidades": 100}, "410145": {"tamanho": "Grande", "unidades": 100}, "410148": {"tamanho": "Grande", "unidades": 100}, "410153": {"tamanho": "Média", "unidades": 50}, "410155": {"tamanho": "Média", "unidades": 50}, "410156": {"tamanho": "Média", "unidades": 50}, "410162": {"tamanho": "Média", "unidades": 50}, "410163": {"tamanho": "Média", "unidades": 50}, "410164": {"tamanho": "Média", "unidades": 50}, "410165": {"tamanho": "Média", "unidades": 50}, "410166": {"tamanho": "Média", "unidades": 50}, "410168": {"tamanho": "Média", "unidades": 50}, "410169": {"tamanho": "Média", "unidades": 50}, "410183": {"tamanho": "Grande", "unidades": 100}, "410196": {"tamanho": "Média", "unidades": 50}, "410198": {"tamanho": "Grande", "unidades": 100}, "460111": {"tamanho": "Grande", "unidades": 100}, "460112": {"tamanho": "Grande", "unidades": 100}, "460113": {"tamanho": "Grande", "unidades": 100}, "460114": {"tamanho": "Grande", "unidades": 100}, "460117": {"tamanho": "Grande", "unidades": 100}, "460118": {"tamanho": "Grande", "unidades": 100}, "460126": {"tamanho": "Grande", "unidades": 100}, "460127": {"tamanho": "Grande", "unidades": 100}, "460131": {"tamanho": "Grande", "unidades": 100}, "460132": {"tamanho": "Grande", "unidades": 100}, "460133": {"tamanho": "Grande", "unidades": 100}, "460135": {"tamanho": "Grande", "unidades": 100}, "460139": {"tamanho": "Grande", "unidades": 100}, "460140": {"tamanho": "Grande", "unidades": 100}, "460142": {"tamanho": "Grande", "unidades": 100}, "460143": {"tamanho": "Grande", "unidades": 100}, "460145": {"tamanho": "Grande", "unidades": 100}, "460148": {"tamanho": "Grande", "unidades": 100}, "460153": {"tamanho": "Média", "unidades": 50}, "460155": {"tamanho": "Média", "unidades": 50}, "460156": {"tamanho": "Média", "unidades": 50}, "460162": {"tamanho": "Média", "unidades": 50}, "460163": {"tamanho": "Média", "unidades": 50}, "460164": {"tamanho": "Média", "unidades": 50}, "460165": {"tamanho": "Média", "unidades": 50}, "460166": {"tamanho": "Média", "unidades": 50}, "460168": {"tamanho": "Média", "unidades": 50}, "460169": {"tamanho": "Média", "unidades": 50}, "460183": {"tamanho": "Grande", "unidades": 100}, "460196": {"tamanho": "Média", "unidades": 50}, "460198": {"tamanho": "Grande", "unidades": 100}};
+
+const codeReader = new ZXing.BrowserMultiFormatReader();
+let cameraAtiva=false, ultimoCodigo='', ultimoTempo=0, tesseractWorker=null;
+function setStatus(t){document.getElementById('status').innerText=t}
+function beep(ok=true){try{const ctx=new (window.AudioContext||window.webkitAudioContext)();const o=ctx.createOscillator();const g=ctx.createGain();o.connect(g);g.connect(ctx.destination);o.frequency.value=ok?880:220;o.start();g.gain.exponentialRampToValueAtTime(0.0001,ctx.currentTime+0.3);setTimeout(()=>ctx.close(),400);if(navigator.vibrate)navigator.vibrate(ok?80:[80,40,80])}catch(e){}}
+function mostrarResultado(html,tipo){const el=document.getElementById("resultado");el.className='';if(tipo)el.classList.add(tipo);el.innerHTML=html}
+function processarCodigo(codigoBruto){
+  let codigoLimpo=(codigoBruto+'').replace(/\D/g,'');
+  if(codigoLimpo.length>6){
+    for(let i=0;i<=codigoLimpo.length-6;i++){let sub=codigoLimpo.substring(i,i+6);if(bancoDeDados[sub]){codigoLimpo=sub;break;}}
+    if(codigoLimpo.length>6) codigoLimpo=codigoLimpo.substring(0,6);
+  }
+  if(!codigoLimpo){mostrarResultado('Nenhum número detectado.','erro');return;}
+  const agora=Date.now(); if(codigoLimpo===ultimoCodigo && agora-ultimoTempo<2000) return; ultimoCodigo=codigoLimpo; ultimoTempo=agora;
+  if(bancoDeDados[codigoLimpo]){
+    const item=bancoDeDados[codigoLimpo]; const msg=`Caixa ${item.tamanho}. Contém ${item.unidades} unidades.`;
+    mostrarResultado(`<span class=\"codigo\">Código: ${codigoLimpo}</span><span class=\"destaque\">${msg}</span>`,'sucesso'); beep(true); falar(msg);
+  } else {
+    if(codigoLimpo.length<6) mostrarResultado(`Incompleto: ${codigoLimpo} - faltam ${6-codigoLimpo.length}`,'erro');
+    else { mostrarResultado(`Código ${codigoLimpo} não cadastrado.`,'erro'); beep(false); falar(`Código ${codigoLimpo} não cadastrado`); }
+  }
+}
+function consultarManual(){const v=document.getElementById("codigoManual").value; if(v.trim()!=='') processarCodigo(v);}
+function validarDigitacao(el){el.value=el.value.replace(/\D/g,''); if(el.value.length===6) consultarManual();}
+async function iniciarCamera(){
+  try{
+    desligarCamera();
+    const devices=await codeReader.listVideoInputDevices();
+    if(!devices||!devices.length){alert("Nenhuma câmera");return;}
+    let sel=devices.find(d=>/back|traseira|environment/i.test(d.label))||devices[devices.length-1];
+    cameraAtiva=true; document.getElementById('scan-line').style.display='block'; setStatus('Câmera ativa');
+    await codeReader.decodeFromVideoDevice(sel.deviceId,'video',(r)=>{ if(r) processarCodigo(r.text); });
+  } catch(e){ alert("Erro câmera: "+e.message); }
+}
+function desligarCamera(){try{codeReader.reset()}catch(e){} cameraAtiva=false; document.getElementById('scan-line').style.display='none'; const v=document.getElementById("video"); if(v.srcObject){v.srcObject.getTracks().forEach(t=>t.stop()); v.srcObject=null;} setStatus('Câmera desligada');}
+async function getWorker(){
+  if(tesseractWorker) return tesseractWorker;
+  setStatus('Baixando OCR (1ª vez)...');
+  tesseractWorker=await Tesseract.createWorker('eng',1,{logger:m=>{if(m.status==='recognizing text') setStatus(`Lendo ${Math.round(m.progress*100)}%`)}});
+  await tesseractWorker.setParameters({tessedit_char_whitelist:'0123456789', tessedit_pageseg_mode:'6'});
+  return tesseractWorker;
+}
+async function lerEscrita(){
+  const video=document.getElementById("video");
+  if(!cameraAtiva||video.readyState!==4){ await iniciarCamera(); await new Promise(r=>setTimeout(r,1000));}
+  mostrarResultado('Lendo escrita... mantenha no retângulo',''); setStatus('Capturando...');
+  const canvas=document.getElementById("canvas"); const canvasProc=document.getElementById("canvasProc");
+  const w=video.videoWidth||1280, h=video.videoHeight||720; canvas.width=w; canvas.height=h;
+  canvas.getContext("2d").drawImage(video,0,0,w,h);
+  const cw=w*0.7, ch=h*0.5, cx=(w-cw)/2, cy=(h-ch)/2; canvasProc.width=cw; canvasProc.height=ch;
+  const pctx=canvasProc.getContext("2d"); pctx.drawImage(canvas,cx,cy,cw,ch,0,0,cw,ch);
+  let img=pctx.getImageData(0,0,cw,ch); for(let i=0;i<img.data.length;i+=4){let a=(img.data[i]+img.data[i+1]+img.data[i+2])/3; let v=a>140?255:a<90?0:a; img.data[i]=img.data[i+1]=img.data[i+2]=v;} pctx.putImageData(img,0,0);
+  try{ const worker=await getWorker(); const {data:{text}}=await worker.recognize(canvasProc); const nums=text.replace(/\D/g,''); setStatus(`OCR: ${nums||'nada'}`); if(nums.length>=3) processarCodigo(nums); else mostrarResultado('Não leu números. Aproxime e ilumine.','erro'); } catch(e){ mostrarResultado('Erro OCR: '+e.message,'erro'); }
+}
+function falar(t){ if('speechSynthesis' in window){ speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(t); u.lang='pt-BR'; u.rate=1.1; speechSynthesis.speak(u);} }
+function textoParaNumero(s){ const mapa={'zero':'0','um':'1','uma':'1','dois':'2','duas':'2','tres':'3','três':'3','quatro':'4','cinco':'5','seis':'6','sete':'7','oito':'8','nove':'9'}; let r=s.toLowerCase(); for(let k in mapa) r=r.replaceAll(k,mapa[k]); return r; }
+function iniciarVoz(){
+  const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!Speech){ alert("Use Chrome/Edge para voz"); return;}
+  const rec=new Speech(); rec.lang='pt-BR'; mostrarResultado('Ouvindo... diga os 6 números',''); setStatus('Ouvindo...');
+  rec.onresult=e=>{ let f=e.results[0][0].transcript; f=textoParaNumero(f); processarCodigo(f); };
+  rec.onerror=e=>{ mostrarResultado('Erro voz: '+e.error,'erro'); };
+  rec.start();
+}
+// PWA install
+let deferredPrompt; const btnInstall=document.getElementById('btnInstall');
+window.addEventListener('beforeinstallprompt',e=>{ e.preventDefault(); deferredPrompt=e; btnInstall.style.display='block'; });
+btnInstall.addEventListener('click', async()=>{ if(!deferredPrompt) return; deferredPrompt.prompt(); const {outcome}=await deferredPrompt.userChoice; if(outcome==='accepted') btnInstall.style.display='none'; deferredPrompt=null; });
+if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').then(()=>setStatus('App pronto - pode instalar')).catch(()=>setStatus('Pronto')); }
+getWorker().then(()=>setStatus('OCR pronto - pode usar offline')).catch(()=>setStatus('Pronto'));
+</script>
+</body>
+</html>
